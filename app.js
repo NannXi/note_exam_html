@@ -32,10 +32,15 @@
       return Promise.resolve(context);
     } catch (_) { return Promise.resolve(null); }
   }
+  function vibrateError() {
+    if (typeof navigator.vibrate !== 'function' || document.visibilityState === 'hidden') return false;
+    try {
+      navigator.vibrate(0);
+      return navigator.vibrate(180);
+    } catch (_) { return false; }
+  }
   function playFeedback(correct) {
-    if (!correct) {
-      try { if (typeof navigator.vibrate === 'function') navigator.vibrate([90, 50, 110]); } catch (_) {}
-    }
+    if (!correct) vibrateError();
     unlockAudio().then(context => {
       if (!context || context.state !== 'running') return;
       const start = context.currentTime;
