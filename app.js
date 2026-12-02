@@ -25,30 +25,49 @@
   function unlockAudio() {
     try {
       const Audio = window.AudioContext || window.webkitAudioContext;
-      if (!Audio) return;
-      if (!audio) audio = new Audio();
-      if (audio.state === 'suspended') audio.resume().catch(() => {});
-    } catch (_) { /* Audio availability must not interrupt a challenge. */ }
+      if (!Audio) return Promise.resolve(null);
+      if (!audio || audio.state === 'closed') audio = new Audio();
+      const context = audio;
+      if (context.state !== 'running') return context.resume().then(() => context).catch(() => null);
+      return Promise.resolve(context);
+    } catch (_) { return Promise.resolve(null); }
   }
   function playFeedback(correct) {
     if (!correct) {
-      try { if (typeof navigator.vibrate === 'function') navigator.vibrate([35, 40, 55]); } catch (_) {}
+      try { if (typeof navigator.vibrate === 'function') navigator.vibrate([90, 50, 110]); } catch (_) {}
     }
-    unlockAudio();
-    if (!audio || audio.state !== 'running') return;
-    const start = audio.currentTime;
-    const notes = correct ? [[659.25, 0, .13], [880, .1, .22]] : [[392, 0, .16], [261.63, .19, .25]];
-    for (const [frequency, offset, duration] of notes) {
-      const oscillator = audio.createOscillator(), gain = audio.createGain(), at = start + offset;
-      oscillator.type = correct ? 'sine' : 'triangle';
-      oscillator.frequency.setValueAtTime(frequency, at);
-      if (!correct) oscillator.frequency.exponentialRampToValueAtTime(frequency * .72, at + duration);
-      gain.gain.setValueAtTime(0, at); gain.gain.linearRampToValueAtTime(correct ? .1 : .23, at + .012);
-      gain.gain.exponentialRampToValueAtTime(.001, at + duration);
-      oscillator.connect(gain); gain.connect(audio.destination);
-      oscillator.start(at); oscillator.stop(at + duration + .02);
-      oscillator.onended = () => { oscillator.disconnect(); gain.disconnect(); };
-    }
+    unlockAudio().then(context => {
+      if (!context || context.state !== 'running') return;
+      const start = context.currentTime;
+      const notes = correct ? [[659.25, 0, .13], [880, .1, .22]] : [[680, 0, .13], [540, .17, .16]];
+      for (const [frequency, offset, duration] of notes) {
+        const at = start + offset;
+        const partials = correct ? [[1, .1, duration]] : [[1, .18, duration], [2.18, .045, .055], [3.47, .018, .035]];
+        for (const [ratio, level, decay] of partials) {
+          const oscillator = context.createOscillator(), gain = context.createGain();
+          oscillator.type = 'sine'; oscillator.frequency.setValueAtTime(frequency * ratio, at);
+          gain.gain.setValueAtTime(0, at);
+          gain.gain.linearRampToValueAtTime(level, at + (correct ? .012 : .003));
+          gain.gain.exponentialRampToValueAtTime(.001, at + decay);
+          oscillator.connect(gain); gain.connect(context.destination);
+          oscillator.start(at); oscillator.stop(at + decay + .02);
+          oscillator.onended = () => { oscillator.disconnect(); gain.disconnect(); };
+        }
+        if (!correct) {
+          // A brief filtered attack gives the tap a softer, less electronic texture.
+          const buffer = context.createBuffer(1, Math.ceil(context.sampleRate * .025), context.sampleRate);
+          const samples = buffer.getChannelData(0);
+          for (let i = 0; i < samples.length; i++) samples[i] = (Math.random() * 2 - 1) * Math.exp(-i / (context.sampleRate * .004));
+          const noise = context.createBufferSource(), filter = context.createBiquadFilter(), gain = context.createGain();
+          noise.buffer = buffer; filter.type = 'bandpass';
+          filter.frequency.setValueAtTime(1900, at); filter.Q.setValueAtTime(.7, at);
+          gain.gain.setValueAtTime(.045, at);
+          noise.connect(filter); filter.connect(gain); gain.connect(context.destination);
+          noise.start(at); noise.stop(at + .03);
+          noise.onended = () => { noise.disconnect(); filter.disconnect(); gain.disconnect(); };
+        }
+      }
+    }).catch(() => {});
   }
   function stopTimer() { if (frame !== null) cancelAnimationFrame(frame); frame = null; }
   function renderSetup() {
